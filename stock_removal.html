@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stock Management System</title>
+    <style>
+        /* Same styling as before */
+        .tab-container { display: flex; margin-bottom: 20px; }
+        .tab { padding: 10px 20px; background-color: #f1f1f1; border: 1px solid #ddd; cursor: pointer; margin-right: 5px; }
+        .tab.active { background-color: #4CAF50; color: white; }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+        .receipt-table { margin-top: 20px; }
+        .receipt-table th { background-color: #f2f2f2; }
+    </style>
+</head>
+<body>
+
+    <a href="{{ url_for('stock_removal') }}" class="btn">Stock Removal</a>
+    <h1>Stock Management System</h1>
+
+    <div class="tab-container">
+        <div class="tab active" data-tab="stock-removal">Stock Removal</div>
+        <div class="tab" data-tab="receipts">Submitted Receipts</div>
+    </div>
+
+    <!-- Stock Removal Tab -->
+    <div id="stock-removal" class="tab-content active">
+        <h2>Stock Removal</h2>
+        <div class="manual-entry">
+            <div class="entry-form">
+                <div class="filter-controls">
+                    <select id="removalCategoryFilter" class="form-control">
+                        <option value="">All Categories</option>
+                        <option value="flour">Flour</option>
+                        <option value="cooking_oil">Cooking Oil</option>
+                        <option value="sugar">Sugar</option>
+                        <option value="rice">Rice</option>
+                    </select>
+                    <input type="text" id="removalSearch" class="form-control" placeholder="Search items...">
+                </div>
+                
+                <div class="entry-row">
+                    <select id="removalItemSelect" class="form-control">
+                        <option value="">Select Item to Remove</option>
+                    </select>
+                    <input type="number" id="removalQty" class="form-control" placeholder="Quantity" min="1">
+                    <input type="text" id="removalReason" class="form-control" placeholder="Reason for removal">
+                    <button id="addRemovalBtn" class="btn">Add to Removal List</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="stock-table">
+            <table id="removalItems">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Description</th>
+                        <th>Quantity</th>
+                        <th>Category</th>
+                        <th>Reason</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+            
+            <div class="table-actions">
+                <button id="printReceiptBtn" class="btn">Print Receipt</button>
+                <button id="saveReceiptBtn" class="btn">Save Receipt</button>
+                <button id="submitReceiptBtn" class="btn primary">Submit Receipt</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Submitted Receipts Tab -->
+    <div id="receipts" class="tab-content">
+        <h2>Submitted Receipts</h2>
+        <div class="filter-controls">
+            <input type="text" id="receiptSearch" class="form-control" placeholder="Search receipts...">
+            <input type="date" id="receiptDateFilter" class="form-control">
+            <button id="refreshReceiptsBtn" class="btn">Refresh</button>
+        </div>
+        
+        <table class="receipt-table">
+            <thead>
+                <tr>
+                    <th>Receipt ID</th>
+                    <th>Date</th>
+                    <th>Items Count</th>
+                    <th>Submitted By</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody id="receiptsList"></tbody>
+        </table>
+    </div>
+
+<script>
+    let removalItems = [];
+    let submittedReceipts = [];
+    let currentUser = "user123"; 
+    let stockItems = [];
+    let categories = [];
+
+    document.addEventListener('DOMContentLoaded', function() {
+        document.querySelectorAll('.tab').forEach(tab => {
+            tab.addEventListener('click', function() {
+                document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+                document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+                this.classList.add('active');
+                document.getElementById(this.getAttribute('data-tab')).classList.add('active');
+                if (this.getAttribute('data-tab') === 'stock-removal') {
+                    updateRemovalItemDropdown();
+                } else if (this.getAttribute('data-tab') === 'receipts') {
+                    loadSubmittedReceipts();
+                }
+            });
+        });
+        
+        document.getElementById('addRemovalBtn').addEventListener('click', addToRemovalList);
+        document.getElementById('printReceiptBtn').addEventListener('click', () => processReceipt('print'));
+        document.getElementById('saveReceiptBtn').addEventListener('click', () => processReceipt('save'));
+        document.getElementById('submitReceiptBtn').addEventListener('click', () => processReceipt('submit'));
+        document.getElementById('refreshReceiptsBtn').addEventListener('click', loadSubmittedReceipts);
+
+        fetchStockItems();
+    });
+
+    async function fetchStockItems() {
+        const res = await fetch('/api/stock');
+        stockItems = await res.json();
+        updateRemovalItemDropdown();
+    }
+
+    function updateRemovalItemDropdown() {
+        const select = document.getElementById('removalItemSelect');
+        select.innerHTML = '<option value="">Select Item to Remove</option>';
+        
+        const categoryFilter = document.getElementById('removalCategoryFilter').value;
+        const searchTerm = document.getElementById('removalSearch').value.toLowerCase();
+        
+        stockItems.forEach((item, idx) => {
+            if ((!categoryFilter || item.category === categoryFilter) &&
+                (!searchTerm || item.description.toLowerCase().includes(searchTerm))) {
+                const option = document.createElement('option');
+                option.value = idx;
+                option.textContent = `${item.description} (${item.quantity} available)`;
+                select.appendChild(option);
+            }
+        });
+    }
+
+    function addToRemovalList() {
+        const itemIndex = parseInt(document.getElementById('removalItemSelect').value);
+        const qty = parseInt(document.getElementById('removalQty').value);
+        const reason = document.getElementById('removalReason').value.trim();
+        
+        if (isNaN(itemIndex) || isNaN(qty) || qty <= 0 || !reason) {
+            alert('Please select an item, enter valid quantity and reason');
+            return;
+        }
+        
+        const stockItem = stockItems[itemIndex];
+        if (qty > stockItem.quantity) {
+            alert(`Cannot remove more than available quantity (${stockItem.quantity})`);
+            return;
+        }
+        
+        const existingIndex = removalItems.findIndex(i => i.itemIndex === itemIndex);
+        if (existingIndex >= 0) {
+            removalItems[existingIndex].quantity += qty;
+            if (removalItems[existingIndex].quantity > stockItem.quantity) {
+                alert(`Total removal quantity cannot exceed available quantity (${stockItem.quantity})`);
+                removalItems[existingIndex].quantity -= qty;
+                return;
+            }
+        } else {
+            removalItems.push({
+                itemIndex,
+                description: stockItem.description,
+                quantity: qty,
+                category: stockItem.category,
+                reason
+            });
+        }
+        
+        updateRemovalTable();
+        document.getElementById('removalQty').value = '';
+        document.getElementById('removalReason').value = '';
+    }
+
+    function updateRemovalTable() {
+        const tableBody = document.querySelector('#removalItems tbody');
+        tableBody.innerHTML = '';
+        
+        if (removalItems.length === 0) {
+            tableBody.innerHTML = `<tr><td colspan="6" style="text-align:center;">No items in removal list</td></tr>`;
+            return;
+        }
+        
+        removalItems.forEach((item, index) => {
+            const row = document.createElement('tr');
+            row.innerHTML = `
+                <td>${index + 1}</td>
+                <td>${item.description}</td>
+                <td>${item.quantity}</td>
+                <td>${item.category}</td>
+                <td>${item.reason}</td>
+                <td><button class="btn small danger remove-item-btn" data-index="${index}">Remove</button></td>
+            `;
+            tableBody.appendChild(row);
+        });
+        
+        document.querySelectorAll('.remove-item-btn').forEach(btn => {
+            btn.addEventListener('click', function() {
+                const index = parseInt(this.getAttribute('data-index'));
+                removalItems.splice(index, 1);
+                updateRemovalTable();
+            });
+        });
+    }
+
+    async function processReceipt(action) {
+        if (removalItems.length === 0) {
+            alert('No items in removal list');
+            return;
+        }
+
+        const receipt = {
+            id: 'RCPT-' + Date.now(),
+            date: new Date().toISOString(),
+            items: [...removalItems],
+            submittedBy: currentUser,
+            status: action
+        };
+
+        if (action === 'submit') {
+            const res = await fetch('/api/stock-removal', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(receipt)
+            });
+            if (res.ok) {
+                alert('Receipt submitted successfully! Stock updated.');
+                fetchStockItems();
+            } else {
+                alert('Error submitting receipt.');
+            }
+        } else {
+            console.log(`${action} receipt:`, receipt);
+            alert(`Receipt ${action}d successfully!`);
+        }
+
+        removalItems = [];
+        updateRemovalTable();
+        loadSubmittedReceipts();
+    }
+
+    async function loadSubmittedReceipts() {
+        const searchTerm = document.getElementById('receiptSearch').value.toLowerCase();
+        const dateFilter = document.getElementById('receiptDateFilter').value;
+
+        let res = await fetch('/api/receipts');
+        submittedReceipts = await res.json();
+
+        const receiptsList = document.getElementById('receiptsList');
+        receiptsList.innerHTML = '';
+
+        const filteredReceipts = submittedReceipts.filter(r =>
+            r.status === 'submit' &&
+            (r.id.toLowerCase().includes(searchTerm) || r.submittedBy.toLowerCase().includes(searchTerm)) &&
+            (!dateFilter || r.date.startsWith(dateFilter))
+        );
+
+        if (filteredReceipts.length === 0) {
+            receiptsList.innerHTML = `<tr><td colspan="5" style="text-align:center;">No submitted receipts found</td></tr>`;
+            return;
+        }
+
+        filteredReceipts.forEach(receipt => {
+            const row = document.createElement('tr');
+            row.innerHTML = `
+                <td>${receipt.id}</td>
+                <td>${new Date(receipt.date).toLocaleDateString()}</td>
+                <td>${receipt.items.length}</td>
+                <td>${receipt.submittedBy}</td>
+                <td><button class="btn small view-receipt-btn" data-id="${receipt.id}">View</button></td>
+            `;
+            receiptsList.appendChild(row);
+        });
+
+        document.querySelectorAll('.view-receipt-btn').forEach(btn => {
+            btn.addEventListener('click', function() {
+                const receiptId = this.getAttribute('data-id');
+                viewReceiptDetails(receiptId);
+            });
+        });
+    }
+
+    function viewReceiptDetails(receiptId) {
+        const receipt = submittedReceipts.find(r => r.id === receiptId);
+        if (!receipt) return;
+        
+        let details = `Receipt ID: ${receipt.id}\nDate: ${new Date(receipt.date).toLocaleString()}\nSubmitted By: ${receipt.submittedBy}\nStatus: ${receipt.status}\n\nItems:\n`;
+        receipt.items.forEach((item, index) => {
+            details += `${index + 1}. ${item.description} - ${item.quantity} (${item.reason})\n`;
+        });
+        alert(details);
+    }
+
+    document.getElementById('removalCategoryFilter').addEventListener('change', updateRemovalItemDropdown);
+    document.getElementById('removalSearch').addEventListener('input', updateRemovalItemDropdown);
+    document.getElementById('receiptSearch').addEventListener('input', loadSubmittedReceipts);
+    document.getElementById('receiptDateFilter').addEventListener('change', loadSubmittedReceipts);
+</script>
+</body>
+</html>
